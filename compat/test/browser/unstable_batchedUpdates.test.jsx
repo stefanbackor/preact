@@ -57,6 +57,55 @@ describe('flushSync', () => {
 		expect(renders).toHaveBeenCalledTimes(2);
 	});
 
+	describe('before the paint (#5410)', () => {
+		function createScreens(log, onLayout) {
+			let registered = null;
+			function Old() {
+				useEffect(() => {
+					registered = 'Old';
+					return () => {
+						registered = null;
+					};
+				}, []);
+				return null;
+			}
+			function New() {
+				const [, setReady] = useState(false);
+				useLayoutEffect(() => onLayout(setReady), []);
+				useEffect(() => {
+					log.push(`New sees ${registered}`);
+				}, []);
+				return null;
+			}
+			return { Old, New };
+		}
+
+		it('should run the cleanups of unmounted components before the effects it flushes', () => {
+			const log = [];
+			let ready;
+			const { Old, New } = createScreens(log, setReady => (ready = setReady));
+
+			act(() => render(<Old />, scratch));
+			// Not wrapped in `act`, so nothing paints before the flush.
+			render(<New />, scratch);
+			flushSync(() => ready(true));
+
+			expect(log).to.deep.equal(['New sees null']);
+		});
+
+		it('should run them when a layout effect of the replacement flushes', () => {
+			const log = [];
+			const { Old, New } = createScreens(log, setReady =>
+				flushSync(() => setReady(true))
+			);
+
+			act(() => render(<Old />, scratch));
+			render(<New />, scratch);
+
+			expect(log).to.deep.equal(['New sees null']);
+		});
+	});
+
 	describe('inside a diff or commit (#5410)', () => {
 		/** @type {HTMLDivElement} */
 		let other;
