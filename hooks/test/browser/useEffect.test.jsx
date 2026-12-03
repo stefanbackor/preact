@@ -1035,6 +1035,137 @@ describe('useEffect cleanups of unmounted components (#5410)', () => {
 		);
 	});
 
+	it('run before a second top-level render reaches the replacement', () => {
+		const log = [];
+		const { Old, New } = createScreens(log);
+
+		act(() => render(<Old />, scratch));
+		// Not wrapped in `act`, so nothing paints between these two.
+		render(<New />, scratch);
+		render(<New />, scratch);
+
+		expect(log).to.deep.equal(['New sees null']);
+	});
+
+	it('run before a top-level render that follows the queued one', () => {
+		const log = [];
+		let registered = null;
+		function Old() {
+			useEffect(() => {
+				registered = 'Old';
+				return () => {
+					registered = null;
+				};
+			}, []);
+			return null;
+		}
+		function New() {
+			useEffect(() => {
+				log.push(`New sees ${registered}`);
+			}, []);
+			return null;
+		}
+
+		let replace;
+		function App() {
+			const [next, setNext] = useState(false);
+			replace = setNext;
+			return next ? <New /> : <Old />;
+		}
+
+		act(() => render(<App />, scratch));
+		replace(true);
+		rerender();
+		expect(log).to.deep.equal([]);
+
+		render(<App />, scratch);
+		expect(log).to.deep.equal(['New sees null']);
+	});
+
+	it('do not run when a render starts inside the one that unmounts them', () => {
+		const log = [];
+		const other = document.createElement('div');
+		let rendering = false;
+
+		function Leaving() {
+			useEffect(
+				() => () => log.push(rendering ? 'during render' : 'after render'),
+				[]
+			);
+			return null;
+		}
+		function Pending() {
+			useEffect(() => {
+				log.push('effect');
+			}, []);
+			return null;
+		}
+		// Renders another root from inside the diff, the way a custom element
+		// does from its `connectedCallback`.
+		function Nested() {
+			render(<Pending />, other);
+			return null;
+		}
+		function Done() {
+			rendering = false;
+			return null;
+		}
+		function App({ leaving }) {
+			rendering = true;
+			return (
+				<>
+					<div>{leaving && <Leaving />}</div>
+					{!leaving && <Nested />}
+					{!leaving && <Nested />}
+					<Done />
+				</>
+			);
+		}
+
+		act(() => render(<App leaving />, scratch));
+		render(<App />, scratch);
+		// The second `Nested` flushes the effect the first one left pending.
+		expect(log).to.deep.equal(['effect']);
+
+		return scheduleEffectAssert(() => {
+			expect(log).to.deep.equal(['effect', 'after render']);
+			render(null, other);
+		});
+	});
+
+	it('do not run when the queue is flushed inside the render that unmounts them', () => {
+		const other = document.createElement('div');
+		let update;
+		function Other() {
+			const [value, setValue] = useState(0);
+			update = setValue;
+			return value;
+		}
+		function Widget() {
+			const [closed, setClosed] = useState(false);
+			useEffect(() => () => setClosed(true), []);
+			useLayoutEffect(() => () => update(1), []);
+			return closed ? <b>closed</b> : <i>open</i>;
+		}
+
+		act(() => {
+			render(<Other />, other);
+			render(<Widget />, scratch);
+		});
+
+		const prevDebounce = options.debounceRendering;
+		options.debounceRendering = cb => cb();
+		try {
+			render(null, scratch);
+		} finally {
+			options.debounceRendering = prevDebounce;
+		}
+
+		expect(scratch.innerHTML).to.equal('');
+		expect(other.textContent).to.equal('1');
+		render(null, other);
+	});
+
 	describe('that throw', () => {
 		let frames, prevRaf, update;
 

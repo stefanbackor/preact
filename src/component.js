@@ -127,7 +127,30 @@ const rerenderQueue = [];
  */
 
 let prevDebounce,
-	rerenderCount = 0;
+	rerenderCount = 0,
+	// Number of root diffs in progress, as a render can start inside another.
+	diffDepth = 0;
+
+/**
+ * Run the passive cleanups of what earlier commits unmounted, so that they run
+ * before any effect the next render flushes (see #5410). Skipped inside a
+ * diff, where they would run during the render that unmounts their component.
+ */
+export function flushEffects() {
+	if (!diffDepth && options._flushEffects) options._flushEffects();
+}
+
+/**
+ * Diff a root, tracking that it is in progress. Takes the arguments of `diff`.
+ */
+export function diffRoot() {
+	diffDepth++;
+	try {
+		diff.apply(NULL, arguments);
+	} finally {
+		diffDepth--;
+	}
+}
 
 export function resetRenderCount() {
 	rerenderCount = 0;
@@ -171,9 +194,7 @@ function process() {
 		// Don't update `renderCount` yet. Keep its value non-zero to prevent unnecessary
 		// process() calls from getting scheduled while `queue` is still being consumed.
 		while (rerenderQueue.length) {
-			// Passive cleanups of what earlier commits unmounted run before any
-			// effect the next render flushes (see #5410).
-			if (options._flushEffects) options._flushEffects();
+			flushEffects();
 
 			// Keep the rerender queue sorted by (depth, insertion order). The queue
 			// will initially be sorted on the first iteration only if it has more than 1 item.
@@ -199,7 +220,7 @@ function process() {
 				newVNode._original = oldVNode._original + 1;
 				if (options.vnode) options.vnode(newVNode);
 
-				diff(
+				diffRoot(
 					parentDom,
 					newVNode,
 					oldVNode,
