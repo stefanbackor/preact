@@ -1,5 +1,6 @@
 import { EMPTY_OBJ, MODE_HYDRATE, NULL } from './constants';
-import { commitRoot, diff } from './diff/index';
+import { diffRoot, flushEffects } from './component';
+import { commitRoot } from './diff/index';
 import { createVNode, Fragment } from './create-element';
 import options from './options';
 import { slice } from './util';
@@ -11,6 +12,9 @@ import { slice } from './util';
  */
 export function render(vnode, parentDom) {
 	if (options._root) options._root(vnode, parentDom);
+
+	// A cleanup can render into `parentDom`, so this runs before we read it.
+	flushEffects();
 
 	// https://github.com/preactjs/preact/issues/3794
 	// https://github.com/preactjs/preact/issues/5118
@@ -34,7 +38,7 @@ export function render(vnode, parentDom) {
 	let commitQueue = [],
 		refQueue = [];
 
-	diff(
+	diffRoot(
 		parentDom,
 		// Determine the new vnode tree and store it on the DOM element on
 		// our custom `_children` property.
